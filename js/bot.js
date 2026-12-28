@@ -50,6 +50,7 @@ function richest(s, i) {
 }
 
 function takeTurn(s, i) {
+  if (s.cek) return { t: "cek", hepsi: true };
   const p = s.players[i], left = E.MAX_PLAYS - s.plays;
   const act = a => p.hand.find(id => card(id).a === a);
   const foes = s.players.map((q, j) => ({ q, j })).filter(x => x.j !== i);

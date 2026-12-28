@@ -61,4 +61,24 @@ export function cardHTML(id, { as, cls = "", tag = "div", attrs = "" } = {}) {
   const [k, style, body] = face(id, as);
   return `<${tag} class="card ${k} ${cls}" style="${style}" ${tag === "button" ? `type="button" aria-label="${esc(cardName(id))}"` : ""} ${attrs}>${body}</${tag}>`;
 }
+const MOVE = `<svg class="mv" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h13m-4-4 4 4M17 13H4m4 4-4-4" fill="none" stroke="currentColor" stroke-width="2.200"/></svg>`;
+/** Masadaki tapu: el kartının sadeleştirilmiş, küçükken de okunan hali. as = sayıldığı bölge. */
+export function deedHTML(id, as, { cls = "", tag = "div", attrs = "" } = {}) {
+  const d = card(id), alt = d.k === "cift" ? d.cs.find(c => c !== as) : null;
+  const name = d.k === "tapu" ? d.ad : d.k === "cift" ? "Çifte tapu" : "Joker";
+  const art = d.k === "joker" ? `<div class="fan">${Object.values(REGIONS).map(r => `<i style="background:${r.renk}"></i>`).join("")}</div>` : SCENES[as];
+  return `<${tag} class="deed ${d.k} ${cls}" style="${col(as)}${alt ? `;--c2:${REGIONS[alt].renk}` : ""}" ${tag === "button" ? `type="button" aria-label="${esc(cardName(id))} tapusunu taşı"` : ""} ${attrs}>
+    <header><b>${name}</b>${d.k === "tapu" ? "" : MOVE}</header><div class="scene">${art}</div>${alt ? `<small class="alt" style="${col(alt)}">↔ ${REGIONS[alt].ad}</small>` : ""}${d.v ? val(d.v) : ""}</${tag}>`;
+}
+/** Rakip masası için minik kart; id verilmezse boş yer. */
+export function thumbHTML(id, as) {
+  if (id === undefined) return `<i class="th no"></i>`;
+  const d = card(id), alt = d.k === "cift" ? d.cs.find(c => c !== as) : null;
+  return `<i class="th ${d.k}" style="--c:${REGIONS[as].renk}${alt ? `;--c2:${REGIONS[alt].renk}` : ""}" title="${esc(cardName(id))}"></i>`;
+}
+/** Bankadaki kart: para banknotu ya da paraya dönmüş aksiyon. */
+export function noteHTML(id) {
+  const d = card(id), cash = d.k === "para";
+  return `<i class="note ${cash ? "" : "act"}" style="--c:${cash ? CASH_BG[d.v] : ACT_BG[d.a] || "#5c7480"}" title="${esc(cardName(id))}">${d.v}M</i>`;
+}
 export const logo = `<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 2l9 10 13-2-2 13 10 9-10 9 2 13-13-2-9 10-9-10-13 2 2-13L2 32l10-9-2-13 13 2z" fill="#1fb5ad"/><path d="M20 19h24v28H20z" fill="#fff"/><path d="M20 19h24v8H20z" fill="#e8503a"/><path d="M24 33h16M24 38h16M24 43h9" stroke="#0d3a4a" stroke-width="2.500"/></svg>`;

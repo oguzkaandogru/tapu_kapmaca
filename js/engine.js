@@ -105,11 +105,13 @@ function draw(s, p, n, rng) {
   }
   return got;
 }
-function beginTurn(s, rng) {
+/** Sıradaki oyuncuya kart çekme hakkı yazar. Kartları "cek" hamlesiyle kendisi çeker. */
+const owe = (s, n) => { s.cek = s.cekN = Math.min(n, s.deck.length + s.discard.length); };
+function beginTurn(s) {
   s.plays = 0;
   const p = s.players[s.turn];
-  const n = draw(s, p, p.hand.length ? 2 : 5, rng);
-  say(s, "sira", `Sıra: ${p.name}. ${n} kart çekti.`, { p: s.turn });
+  owe(s, p.hand.length ? 2 : 5);
+  say(s, "sira", `Sıra: ${p.name}.`, { p: s.turn });
 }
 const RANK = { tapu: 0, cift: 1, joker: 2 };
 /** Tapuları sıralar; bozulan bölgenin binalarını sahibinin bankasına indirir. */
@@ -132,6 +134,7 @@ function myTurn(s, i, cost = 1) {
   if (s.phase !== "oyun") fail("Oyun şu an oynanmıyor.");
   if (i < 0 || s.turn !== i) fail("Sıra sende değil.");
   if (s.pending) fail("Önce bekleyen yanıtlar gelsin.");
+  if (s.cek) fail(`Önce desteden ${s.cek} kart çek.`);
   if (s.plays + cost > MAX_PLAYS) fail("Bu tur için hamlen kalmadı.");
   return s.players[i];
 }
@@ -242,7 +245,7 @@ const DO = {
     s.discard = []; s.pending = null; s.winner = null; s.log = []; s.phase = "oyun";
     for (const p of s.players) Object.assign(p, { hand: s.deck.splice(-5), bank: [], props: {}, bld: {} });
     s.turn = Math.floor(rng() * n);
-    beginTurn(s, rng);
+    beginTurn(s);
   },
   tekrar(s, i) {
     if (i < 0 || s.phase !== "bitti") fail("Oyun henüz bitmedi.");
@@ -252,6 +255,12 @@ const DO = {
   },
 
   // Tur
+  cek(s, i, a, rng) {
+    if (s.phase !== "oyun" || s.turn !== i) fail("Sıra sende değil.");
+    if (!s.cek) fail("Şu an çekecek kartın yok.");
+    s.cek -= draw(s, s.players[i], a.hepsi ? s.cek : 1, rng);
+    if (!s.cek) say(s, "bilgi", `${s.players[i].name} ${s.cekN} kart çekti.`, { p: i });
+  },
   banka(s, i, a) {
     const p = myTurn(s, i), d = card(a.card);
     if (isDeed(d)) fail("Tapular bankaya konmaz.");
@@ -277,9 +286,10 @@ const DO = {
     unplace(p, a.card); place(p, a.card, a.color);
     say(s, "tapu", `${p.name} tapusunu taşıdı: ${REGIONS[from].ad} → ${REGIONS[a.color].ad}.`, { p: i, c: a.card });
   },
-  maas(s, i, a, rng) {
-    const p = useAction(s, i, a.card, "maas"), n = draw(s, p, 2, rng);
-    say(s, "kart", `${p.name}: Maaş Günü, ${n} kart çekti.`, { p: i, c: a.card });
+  maas(s, i, a) {
+    const p = useAction(s, i, a.card, "maas");
+    owe(s, 2);
+    say(s, "kart", `${p.name}: Maaş Günü, ${s.cek} kart çekecek.`, { p: i, c: a.card });
   },
   kira(s, i, a) {
     const zam = a.zam || [], p = myTurn(s, i, 1 + zam.length), d = card(a.card);
@@ -334,13 +344,13 @@ const DO = {
     (p.bld[a.color] ||= []).push(a.card); s.plays++;
     say(s, "tapu", `${p.name}: ${REGIONS[a.color].ad} bölgesine ${ACTIONS[d.a].ad}.`, { p: i, c: a.card });
   },
-  bitir(s, i, a, rng) {
+  bitir(s, i, a) {
     const p = myTurn(s, i, 0), out = a.discard || [], over = Math.max(0, p.hand.length - HAND_LIMIT);
     if (out.length !== over || new Set(out).size !== out.length) fail(over ? `${over} kart atman gerekiyor.` : "Kart atman gerekmiyor.");
     for (const id of out) { if (!drop(p.hand, id)) fail("Bu kart elinde değil."); s.discard.push(id); }
     if (over) say(s, "bilgi", `${p.name} ${over} kart attı.`, { p: i });
     s.turn = (s.turn + 1) % s.players.length;
-    beginTurn(s, rng);
+    beginTurn(s);
   },
 
   // Yanıtlar

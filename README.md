@@ -13,6 +13,7 @@ Kurallar oyunun içinde, **Nasıl oynanır?** düğmesinde. Oyunun adı, kart is
 ## Online nasıl çalışıyor?
 
 - Firebase Realtime Database kullanır. Proje Karnaugh Football ile ortaktır (`karnaughfootball`), kurallar `firebase/database.rules.json` dosyasındakiyle aynıdır.
+- Kartları herkes kendisi çeker: sırası gelen desteye dokunur, her dokunuş bir karttır. Çekme hakkı durumda `cek` alanında tutulur, bitmeden kart oynanmaz.
 - Ev sahibi yoktur. Oyun durumu odada durur, herkes hamlesini transaction ile yazar. Sayfayı yenileyen kaldığı yerden devam eder.
 - Bağlantısı kopan oyuncunun sırası gelince diğerleri yerine bot oynatabilir. Oyuncu dönünce yerini geri alır.
 - Kural denetimi tarayıcıda yapılır ve durum odadaki herkese gider. Geliştirici araçlarını açan biri kapalı kartları görebilir, yani oyun arkadaş arasında güvene dayanır.

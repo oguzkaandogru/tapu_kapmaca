@@ -3,7 +3,7 @@ import { ACTIONS, ORDER, REGIONS, card, cardName, colorsOf, isDeed } from "./car
 import * as E from "./engine.js";
 import { decide } from "./bot.js";
 import { CODE_LEN, Room, cleanCode, newPid } from "./net.js";
-import { cardHTML, esc, logo, miniIcon } from "./art.js";
+import { cardHTML, deedHTML, esc, logo, miniIcon, noteHTML, thumbHTML } from "./art.js";
 
 const $ = q => document.querySelector(q);
 const app = $("#app"), layer = $("#layer"), toastEl = $("#toast");
@@ -13,12 +13,13 @@ const U = {
   room: null, s: null, online: new Set(), connected: true, busy: false,
   name: mem(localStorage, "tk_ad") || "", code: cleanCode(new URLSearchParams(location.search).get("oda")),
   sel: null, pay: new Set(), payKey: "", disc: null, look: null, sheet: null, showLog: false,
-  seen: new Set(), lastLog: 0, sound: mem(localStorage, "tk_ses") !== "0",
+  fly: new Set(), more: false, pop: { n: 0, at: 0 }, sound: mem(localStorage, "tk_ses") !== "0",
 };
 const pid = () => U.room?.pid;
 const meIdx = () => (U.s ? U.s.players.findIndex(p => p.id === pid()) : -1);
-const me = () => U.s?.players[meIdx()];
+const me = (s = U.s) => s?.players.find(p => p.id === pid());
 const nameOf = i => esc(U.s.players[i].name);
+const canDraw = () => U.s?.phase === "oyun" && U.s.turn === meIdx() && U.s.cek > 0;
 const myMove = () => U.s?.phase === "oyun" && !U.s.pending && U.s.turn === meIdx();
 
 // ---------- Küçük yardımcılar ----------
@@ -89,28 +90,32 @@ function lobbyView() {
 
 // ---------- Masa ----------
 const setDots = p => { const k = E.completeColors(p).length; return `<span class="sets" title="${k}/3 bölge tamam">${[0, 1, 2].map(i => `<i class="${i < k ? "on" : ""}"></i>`).join("")}</span>`; };
-function tile(p, c) {
-  const n = p.props[c].length, need = REGIONS[c].n, full = E.isComplete(p, c);
-  return `<span class="tile ${full ? "full" : ""}" style="--c:${REGIONS[c].renk};--i:${REGIONS[c].ink}">
-    <b>${REGIONS[c].ad}</b><span>${n}/${need}<em>${E.rentFor(p, c)}M</em>${(p.bld[c] || []).map(b => miniIcon(card(b).a)).join("")}</span></span>`;
+function setMini(p, c) {
+  const a = p.props[c], full = E.isComplete(p, c), gap = Math.max(0, REGIONS[c].n - a.length);
+  return `<span class="mini ${full ? "full" : ""}"><span class="ths">${a.map(id => thumbHTML(id, c)).join("")}${thumbHTML().repeat(gap)}</span>
+    <span class="nm">${REGIONS[c].ad}</span><span class="rt">${E.rentFor(p, c)}M${(p.bld[c] || []).map(b => miniIcon(card(b).a)).join("")}</span></span>`;
 }
 function foeHTML(p, i) {
   const s = U.s, cols = ORDER.filter(c => p.props[c]), wait = E.waitingOn(s).includes(i);
   return `<button type="button" class="foe ${s.turn === i ? "turn" : ""} ${wait ? "wait" : ""}" data-a="bak" data-x='{"i":${i}}' aria-label="${esc(p.name)} masasına bak">
     <span class="who">${dot(p)}<b>${esc(p.name)}</b>${setDots(p)}</span>
-    <span class="stat"><span>Elinde <b>${p.hand.length}</b></span><span>Banka <b>${E.bankTotal(p)}M</b></span></span>
-    <span class="tiles">${cols.map(c => tile(p, c)).join("") || `<span class="none">Masası boş</span>`}</span>
+    <span class="stat"><span class="backs">${"<i></i>".repeat(Math.min(p.hand.length, 12))}</span><span>Elinde <b>${p.hand.length}</b></span><span>Banka <b>${E.bankTotal(p)}M</b></span></span>
+    <span class="tiles">${cols.map(c => setMini(p, c)).join("") || `<span class="none">Masası boş</span>`}</span>
   </button>`;
 }
-function stackHTML(p, c, mine) {
-  const cards = p.props[c].map(id => {
+function setHTML(p, c, mine) {
+  const a = p.props[c], full = E.isComplete(p, c), n = REGIONS[c].n;
+  const cards = a.map(id => {
     const move = mine && card(id).k !== "tapu";
-    return cardHTML(id, { as: c, cls: U.sel?.placed === id ? "sel" : "", tag: move ? "button" : "div", attrs: move ? `data-a="oynak" data-x='{"id":${id}}'` : "" });
+    return deedHTML(id, c, { cls: U.sel?.placed === id ? "sel" : "", tag: move ? "button" : "div", attrs: move ? `data-a="oynak" data-x='{"id":${id}}'` : "" });
   }).join("");
   const b = (p.bld[c] || []).map(x => `<span class="bld">${miniIcon(card(x).a)}${ACTIONS[card(x).a].ad}</span>`).join("");
-  return `<div class="stack ${E.isComplete(p, c) ? "full" : ""}"><div class="cards">${cards}</div>${b}<small>${p.props[c].length}/${REGIONS[c].n} · kira ${E.rentFor(p, c)}M</small></div>`;
+  return `<div class="set ${full ? "full" : ""}" style="--c:${REGIONS[c].renk}">
+    <div class="sh"><b>${REGIONS[c].ad}</b><span class="pips" title="${a.length}/${n} tapu">${Array.from({ length: n }, (_, i) => `<i class="${i < a.length ? "on" : ""}"></i>`).join("")}</span></div>
+    <div class="cards">${cards}</div>${b}
+    <div class="sf"><span>${full ? "Tamam" : `${a.length}/${n}`}</span><span>Kira <b>${E.rentFor(p, c)}M</b></span></div></div>`;
 }
-const bankHTML = p => `<div class="bank"><span class="gt">Banka <b>${E.bankTotal(p)}M</b></span><div class="coins">${p.bank.slice().sort((a, b) => card(b).v - card(a).v).map(id => `<i class="coin ${card(id).k === "para" ? "" : "alt"}" title="${esc(cardName(id))}">${card(id).v}</i>`).join("") || "<small>Boş</small>"}</div></div>`;
+const bankHTML = p => `<div class="set bank"><div class="sh"><b>Banka</b></div><strong>${E.bankTotal(p)}M</strong><div class="notes">${p.bank.slice().sort((a, b) => card(b).v - card(a).v).map(noteHTML).join("") || "<small>Boş</small>"}</div></div>`;
 
 function statusHTML() {
   const s = U.s, w = E.waitingOn(s), mi = meIdx();
@@ -119,6 +124,7 @@ function statusHTML() {
   const help = mi >= 0 ? off.map(i => btn("botaBirak", `${nameOf(i)} bağlı değil: bot oynasın`, { id: s.players[i].id }, "small")).join("") : "";
   if (s.pending) return `<b>${w.includes(mi) ? "Yanıtın bekleniyor" : `Yanıt bekleniyor: ${w.map(nameOf).join(", ")}`}</b>${help}`;
   const left = E.MAX_PLAYS - s.plays;
+  if (s.cek) return s.turn === mi ? `<b class="yours">Sıra sende</b><span>Desteden ${s.cek} kart çek</span>` : `<b>Sıra: ${nameOf(s.turn)}</b><span>Kart çekiyor</span>${help}`;
   return s.turn === mi
     ? `<b class="yours">Sıra sende</b><span class="moves" title="${left} hamle kaldı">${[0, 1, 2].map(i => `<i class="${i < left ? "on" : ""}"></i>`).join("")}</span><span>${left ? `${left} hamlen var` : "Hamlen bitti"}</span>`
     : `<b>Sıra: ${nameOf(s.turn)}</b><span>${left} hamlesi var</span>${help}`;
@@ -128,12 +134,11 @@ const logLine = l => `<li class="${l.k}" data-n="${l.n}">${esc(l.txt)}</li>`;
 function gameView() {
   const s = U.s, mi = meIdx(), p = me();
   const order = s.players.map((_, k) => (Math.max(mi, 0) + k) % s.players.length).filter(i => i !== mi);
-  const top = s.discard.at(-1);
   return `<div class="game">
     <header class="bar">
       <span class="brand">${logo}<b>Tapu Kapmaca</b></span>
       <button type="button" class="roomcode" data-a="link" data-x="{}" title="Davet linkini kopyala">${U.room.code}</button>
-      <span class="sp"></span>
+      <div class="status">${statusHTML()}</div>
       ${btn("gunluk", "Olaylar", {}, "link onlysmall")}${btn("kurallar", "Kurallar", {}, "link")}${btn("ses", U.sound ? "Ses açık" : "Ses kapalı", {}, "link")}${btn("cik", "Çık", {}, "link")}
     </header>
     <div class="board" data-keep="board">
@@ -141,16 +146,24 @@ function gameView() {
       ${p?.bot ? `<p class="notice">Yerine bot oynuyor. ${btn("geriAl", "Yerime dön", {}, "small go")}</p>` : ""}
       ${mi < 0 ? spectate() : ""}
       <section class="foes" data-keep="foes" aria-label="Rakipler">${order.map(i => foeHTML(s.players[i], i)).join("")}</section>
-      <section class="mid">
-        <div class="piles"><div class="pile"><div class="back">${logo}</div><small>${s.deck.length} kart</small></div>
-          <div class="pile">${top === undefined ? `<div class="empty"></div>` : cardHTML(top)}<small>Son oynanan</small></div></div>
-        <div class="feed"><div class="status">${statusHTML()}</div><ol>${s.log.slice(-4).reverse().map(logLine).join("")}</ol></div>
-      </section>
-      ${p ? `<section class="mine" aria-label="Senin masan"><h2>${dot(p)}Masan ${setDots(p)}</h2><div class="lay">${bankHTML(p)}${ORDER.filter(c => p.props[c]).map(c => stackHTML(p, c, true)).join("") || `<p class="none">Tapuların burada birikecek.</p>`}</div></section>` : ""}
+      ${p ? `<section class="mine" aria-label="Senin masan"><h2>${dot(p)}Masan ${setDots(p)}</h2><div class="lay" data-keep="lay">${bankHTML(p)}${ORDER.filter(c => p.props[c]).map(c => setHTML(p, c, true)).join("") || `<p class="none">Tapuların burada birikecek.</p>`}</div></section>` : ""}
     </div>
+    ${pilesHTML()}
     <aside class="log ${U.showLog ? "open" : ""}"><h2>Olaylar</h2><ol data-keep="log">${s.log.slice().reverse().map(logLine).join("")}</ol></aside>
     ${p && s.phase === "oyun" ? `<section class="dock"><div class="panel" data-keep="panel">${panelHTML()}</div>${handHTML(p)}</section>` : ""}
   </div>`;
+}
+/** Deste (dokununca çekilir) ve en son oynanan kart, kimin ne yaptığıyla. */
+function pilesHTML() {
+  const s = U.s, can = canDraw() && !me().bot, last = s.log.findLast(l => l.c !== undefined);
+  if (last && last.n !== U.pop.n) U.pop = { n: last.n, at: performance.now() };
+  const age = Math.round(performance.now() - U.pop.at), pop = age < 320 ? `style="animation-delay:-${age}ms"` : "";
+  return `<section class="mid" aria-label="Deste ve son oynanan kart">
+    <div class="pile"><button type="button" class="back ${can ? "can" : ""}" data-a="cek" data-x="{}" aria-label="Desteden kart çek" ${can ? "" : "disabled"}>${logo}</button>
+      <small>${can ? `<b>Kart çek</b> ${s.cek} kaldı` : `Destede ${s.deck.length} kart`}</small></div>
+    <div class="pile last">${last ? `<div class="${pop ? "pop" : ""}" ${pop}>${cardHTML(last.c)}</div><small>${esc(last.txt)}</small>` : `<div class="empty">Son oynanan kart burada görünecek</div>`}</div>
+    <ol class="feed">${s.log.filter(l => l !== last).slice(-3).reverse().map(logLine).join("")}</ol>
+  </section>`;
 }
 function spectate() {
   const bots = U.s.phase === "oyun" ? U.s.players.filter(p => p.bot) : [];
@@ -162,7 +175,7 @@ function handHTML(p) {
   const ids = p.hand.slice().sort((a, b) => key(a) - key(b) || a - b);
   return `<div class="hand" data-keep="hand" style="--n:${ids.length}" aria-label="Elin">${ids.map(id => cardHTML(id, {
     tag: "button", attrs: `data-a="kart" data-x='{"id":${id}}' aria-pressed="${U.disc ? U.disc.has(id) : U.sel?.id === id}"`,
-    cls: [U.sel?.id === id ? "sel" : "", U.disc?.has(id) ? "toss" : "", U.seen.has(id) ? "" : "fresh"].join(" "),
+    cls: [U.sel?.id === id ? "sel" : "", U.disc?.has(id) ? "toss" : "", U.fly.has(id) ? "hid" : ""].join(" "),
   })).join("") || `<p class="none">Elin boş. Tur başında elin boşsa 5 kart çekersin.</p>`}</div>`;
 }
 
@@ -182,6 +195,7 @@ function panelHTML() {
       <div class="chips">${colorsOf(card(id)).filter(c => c !== from).map(c => chip("tasi", REGIONS[c].ad, { card: id, color: c }, { c })).join("")}</div><div class="acts">${btn("vazgec", "Vazgeç", {}, "link")}</div>`;
   }
   if (U.sel) return cardPanel(U.sel.id);
+  if (canDraw()) return `<div class="idle"><span>${s.cek === s.cekN ? `Desteden ${s.cek} kart çek, sonra oyna.` : `${s.cek} kart daha çek.`}</span>${btn("cek", "Kart çek", {}, "go")}</div>`;
   if (!myMove()) return `<p class="idle">${s.pending ? "Karşı tarafın yanıtı bekleniyor." : `Sıra ${nameOf(s.turn)} oyuncusunda. Kartlarına dokunup inceleyebilirsin.`}</p>`;
   return `<div class="idle"><span>${s.plays < E.MAX_PLAYS ? "Oynamak için bir kart seç. Çifte ve joker tapularını masada bedava taşırsın." : "Hamlen bitti. Tapularını düzenleyip turu bitirebilirsin."}</span>${btn("bitir", "Turu bitir", {}, s.plays < E.MAX_PLAYS ? "" : "go", U.busy ? "disabled" : "")}</div>`;
 }
@@ -194,11 +208,12 @@ function demandPanel(t) {
     const all = E.assets(p), total = [...U.pay].reduce((a, id) => a + card(id).v, 0), ok = total >= t.amt || U.pay.size === all.length;
     const item = x => chip("sec", `${x.src === "bank" ? "" : esc(cardName(x.id))} <b>${card(x.id).v}M</b>`, { id: x.id }, { on: U.pay.has(x.id), c: x.src === "tapu" ? x.c : null, cls: x.src === "bank" ? "cash" : "" });
     const part = (src, title) => { const a = all.filter(x => x.src === src); if (src === "bank") a.sort((x, y) => card(x.id).v - card(y.id).v); return a.length ? group(title, a.map(item).join("")) : ""; };
-    return `<h3>${by} senden ${t.amt}M istiyor</h3><p>${esc(pd.why)}. Masandan öde, para üstü verilmez.</p>${part("bank", "Bankan")}${part("tapu", "Tapuların")}${part("bina", "Binaların")}
-      <div class="acts">${btn("ode", `${total}M öde`, {}, "go", ok && !U.busy ? "" : "disabled")}${noBtn()}<span class="fine">${ok ? "" : `En az ${t.amt}M seç`}</span></div>`;
+    const poor = all.reduce((a, x) => a + card(x.id).v, 0) <= t.amt;
+    return `<h3>${by} senden ${t.amt}M istiyor</h3><p>${esc(pd.why)}. ${poor ? "Masandakilerin hepsi gidiyor." : "Vereceğin kartları seç, para üstü verilmez."}</p>${part("bank", "Bankan")}${part("tapu", "Tapuların")}${part("bina", "Binaların")}
+      <div class="acts">${btn("ode", `${total}M öde`, {}, "go", ok && !U.busy ? "" : "disabled")}${noBtn()}${poor ? "" : btn("oner", "Benim yerime seç", {}, "link")}<span class="fine">${ok ? "" : `En az ${t.amt}M seç`}</span></div>`;
   }
   const what = pd.k === "cokme" ? `${REGIONS[pd.color].ad} bölgenin tamamına çöküyor` : pd.k === "kapkac" ? `${esc(cardName(pd.take))} tapunu almak istiyor` : `${esc(cardName(pd.take))} tapunu istiyor, karşılığında ${esc(cardName(pd.give))} veriyor`;
-  return `<h3>${by} ${what}</h3><div class="acts">${btn("yanit", "Ver gitsin", { t: "tamam" }, "go")}${noBtn()}</div>`;
+  return `<h3>${by}, ${what}</h3><p>${no ? "Yok Öyle! oynarsan boşa çıkar." : "Elinde Yok Öyle! kartı olmadığı için geri çeviremezsin."}</p><div class="acts">${btn("yanit", "Ver gitsin", { t: "tamam" }, "go")}${noBtn()}</div>`;
 }
 
 function cardPanel(id) {
@@ -207,6 +222,7 @@ function cardPanel(id) {
   const foes = s.players.map((q, j) => ({ q, j })).filter(x => x.j !== mi);
   const head = `<h3>${esc(cardName(id))}</h3>`, cancel = btn("vazgec", "Vazgeç", {}, "link");
   const info = d.k === "aksiyon" ? `<p>${ACTIONS[d.a].txt}</p>` : "";
+  if (canDraw()) return `${head}${info}<p>Oynamadan önce desteden ${s.cek} kart çek.</p><div class="acts">${btn("cek", "Kart çek", {}, "go")}${cancel}</div>`;
   if (!myMove() || left < 1) return `${head}${info}<p>${!myMove() ? "Sıra sana gelince oynayabilirsin." : "Bu tur için hamlen kalmadı."}</p><div class="acts">${cancel}</div>`;
   const bank = isDeed(d) ? "" : btn("oyna", `Bankaya koy (${d.v}M)`, { t: "banka", card: id }, d.k === "para" ? "go" : "");
   const end = (main = "") => `<div class="acts">${main}${bank}${cancel}</div>`;
@@ -220,17 +236,17 @@ function cardPanel(id) {
   if (d.k === "kira") {
     const cs = d.cs.filter(c => E.rentFor(p, c));
     if (!cs.length) return `${head}<p>Bu bölgelerde kira kesecek tapun yok.</p>` + end();
-    if (!cs.includes(S.color)) S.color = cs.slice().sort((a, b) => E.rentFor(p, b) - E.rentFor(p, a))[0];
+    if (cs.length === 1) S.color = cs[0];
     if (d.tek && foes.length === 1) S.target = foes[0].j;
     const zams = p.hand.filter(x => card(x).a === "zam").slice(0, left - 1);
-    const zam = zams.slice(0, S.zam || 0), amt = E.rentFor(p, S.color) * 2 ** zam.length;
+    const zam = zams.slice(0, S.zam || 0), amt = S.color ? E.rentFor(p, S.color) * 2 ** zam.length : 0;
     return `${head}${group("Bölge", cs.map(c => chip("ayar", `${REGIONS[c].ad} <b>${E.rentFor(p, c)}M</b>`, { color: c }, { c, on: S.color === c })).join(""))}
       ${zams.length ? group("Zam ekle", zams.map((_, k) => chip("ayar", `×${2 ** (k + 1)}`, { zam: S.zam === k + 1 ? 0 : k + 1 }, { on: S.zam === k + 1 })).join("")) : ""}${d.tek ? targets() : ""}`
-      + end(go(`${amt}M kira kes`, { t: "kira", card: id, color: S.color, zam, target: S.target }, !d.tek || S.target !== undefined));
+      + end(go(amt ? `${amt}M kira kes` : "Kira kes", { t: "kira", card: id, color: S.color, zam, target: S.target }, amt > 0 && (!d.tek || S.target !== undefined)));
   }
   const none = m => `${head}${info}<p>${m}</p>` + end();
   switch (d.a) {
-    case "maas": return head + info + end(go("2 kart çek", { t: "maas", card: id }));
+    case "maas": return head + info + end(go("Oyna, 2 kart çek", { t: "maas", card: id }));
     case "gun": return head + info + end(go("Herkesten 2M topla", { t: "gun", card: id }));
     case "tahsil": if (foes.length === 1) S.target = foes[0].j; return head + info + targets() + end(go("5M iste", { t: "tahsil", card: id, target: S.target }, S.target !== undefined));
     case "kapkac": case "takas": {
@@ -262,20 +278,20 @@ function layerHTML() {
   if (U.sheet === "kurallar") return sheet(RULES, "Kurallar");
   if (U.look !== null && s?.players[U.look] && s.phase !== "lobi") {
     const p = s.players[U.look];
-    return sheet(`<h2>${dot(p)} ${esc(p.name)} ${setDots(p)}</h2><p>Elinde ${p.hand.length} kart var.</p>${bankHTML(p)}<div class="lay">${ORDER.filter(c => p.props[c]).map(c => stackHTML(p, c, false)).join("") || "<p>Henüz tapusu yok.</p>"}</div>`, p.name);
+    return sheet(`<h2>${dot(p)} ${esc(p.name)} ${setDots(p)}</h2><p>Elinde ${p.hand.length} kart var.</p><div class="lay">${bankHTML(p)}${ORDER.filter(c => p.props[c]).map(c => setHTML(p, c, false)).join("") || "<p>Henüz tapusu yok.</p>"}</div>`, p.name);
   }
   if (U.sheet === "zafer" && s?.phase === "bitti") {
     const p = s.players[s.winner], mine = s.winner === meIdx();
-    return sheet(`<div class="win"><h2>${mine ? "Köşeyi döndün!" : `${esc(p.name)} köşeyi döndü`}</h2><p>Tamamlanan bölgeler</p><div class="lay">${E.completeColors(p).map(c => stackHTML(p, c, false)).join("")}</div>${meIdx() >= 0 ? btn("tekrar", "Tekrar oyna", {}, "go big") : ""}</div>${mine ? `<div class="confetti">${Array.from({ length: 28 }, (_, i) => `<i style="left:${(i * 37) % 100}%;background:${REGIONS[ORDER[i % 10]].renk};animation-delay:${(i % 9) * 0.13}s"></i>`).join("")}</div>` : ""}`, "Oyun bitti");
+    return sheet(`<div class="win"><h2>${mine ? "Köşeyi döndün!" : `${esc(p.name)} köşeyi döndü`}</h2><p>Tamamlanan bölgeler</p><div class="lay">${E.completeColors(p).map(c => setHTML(p, c, false)).join("")}</div>${meIdx() >= 0 ? btn("tekrar", "Tekrar oyna", {}, "go big") : ""}</div>${mine ? `<div class="confetti">${Array.from({ length: 28 }, (_, i) => `<i style="left:${(i * 37) % 100}%;background:${REGIONS[ORDER[i % 10]].renk};animation-delay:${(i % 9) * 0.13}s"></i>`).join("")}</div>` : ""}`, "Oyun bitti");
   }
   return "";
 }
 const sheet = (body, label) => `<div class="veil" data-a="kapat" data-x="{}"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}">${btn("kapat", "Kapat", {}, "link close")}${body}</div>`;
 const RULES = `<h2>Nasıl oynanır?</h2>
 <p><b>Amaç:</b> Masanda üç farklı bölgeyi ilk tamamlayan sen ol.</p>
-<h3>Turun</h3><ul><li>Tur başında 2 kart çekersin, elin boşsa 5. Bunu oyun senin yerine yapar.</li><li>En fazla 3 kart oynarsın. Oynamadan da geçebilirsin.</li><li>Tur sonunda elinde en fazla 7 kart kalır, fazlasını atarsın.</li></ul>
+<h3>Turun</h3><ul><li>Tur başında desteden 2 kart çekersin, elin boşsa 5. Çekmek için desteye dokun, her dokunuş bir kart.</li><li>En fazla 3 kart oynarsın. Oynamadan da geçebilirsin.</li><li>Tur sonunda elinde en fazla 7 kart kalır, fazlasını atarsın.</li></ul>
 <h3>Kart oynamak</h3><ul><li><b>Bankaya koy:</b> Para kartları ve üstünde değer yazan aksiyon ya da kira kartları. Bankaya giren aksiyon artık yalnızca paradır.</li><li><b>Tapu aç:</b> Tapular bölgesine dizilir. Çifte ve joker tapuları kendi turunda bedava taşırsın.</li><li><b>Aksiyon oyna:</b> Kira kes, tapu kap, borç topla.</li></ul>
-<h3>Ödeme</h3><ul><li>Masandan ödersin: bankandan, tapularından ya da binalarından. Elindeki kartlar sayılmaz.</li><li>Para üstü yoktur. Masan boşsa hiçbir şey ödemezsin.</li><li>Verdiğin tapu alacaklının masasına, para bankasına gider.</li></ul>
+<h3>Ödeme</h3><ul><li>Masandan ödersin: bankandan, tapularından ya da binalarından. Elindeki kartlar sayılmaz.</li><li>Para üstü yoktur. Masan boşsa hiçbir şey ödemezsin.</li><li>Verdiğin tapu alacaklının masasına, para bankasına gider.</li><li>Biri tapunu isterse ya da borç çıkarırsa kaçış yalnızca Yok Öyle! kartıdır. Elinde yoksa vermek zorundasın.</li></ul>
 <h3>Aksiyonlar</h3><dl>${Object.entries(ACTIONS).map(([k, a]) => `<dt>${miniIcon(k)}${a.ad}</dt><dd>${a.txt}</dd>`).join("")}</dl>
 <h3>Küçük ayrıntılar</h3><ul><li>Yok Öyle! kartına karşı da Yok Öyle! oynanır, hamle saymaz.</li><li>Yalnızca jokerlerden oluşan bölge kira getirmez, tamamlanmış sayılmaz.</li><li>Bölge bozulursa üstündeki binalar sahibinin bankasına iner.</li><li>Oyundan düşen olursa yerine bot oynatabilirsiniz. Dönünce kaldığı yerden sürer.</li></ul>`;
 
@@ -294,18 +310,44 @@ function onChange(s, online) {
   const prev = U.s; U.s = s; U.online = online;
   if (!s) { if (U.room && !U.leaving) { goHome(); toast("Oda kapandı.", true); } return; }
   const mi = meIdx(), p = me();
-  if (prev && prev.phase !== s.phase) { U.sel = U.disc = U.look = null; U.sheet = s.phase === "bitti" ? "zafer" : null; if (s.phase === "oyun") U.seen = new Set(); if (s.phase === "bitti") beep(523, 659, 784, 1047); }
+  if (prev && prev.phase !== s.phase) { U.sel = U.disc = U.look = null; U.sheet = s.phase === "bitti" ? "zafer" : null; if (s.phase === "bitti") beep(523, 659, 784, 1047); }
   if (prev && prev.turn !== s.turn) { U.sel = U.disc = null; }
   const t = mi >= 0 ? E.demandFor(s, mi) : null;
   const key = t ? [s.turn, s.plays, s.pending.card, t.nos].join() : "";
-  if (t && key !== U.payKey) { U.pay = new Set(s.pending.k === "borc" && t.w === "hedef" ? E.suggestPayment(p, t.amt) : []); U.sel = null; }
+  if (t && key !== U.payKey) { 
+    // Vereceğini oyuncu seçer; masası borca ancak yetiyorsa seçecek bir şey yoktur, hepsi işaretli gelir
+    const all = s.pending.k === "borc" && t.w === "hedef" ? E.assets(p).map(x => x.id) : [];
+    U.pay = new Set(all.reduce((a, id) => a + card(id).v, 0) <= t.amt ? all : []); U.sel = null;
+  }
   U.payKey = key;
   const waits = x => x && mi >= 0 && E.waitingOn(x).includes(mi);
   if (waits(s) && (!waits(prev) || prev.turn !== s.turn || !!prev.pending !== !!s.pending)) s.pending ? beep(440, 330) : prev?.turn !== s.turn && beep(523, 784);
   document.title = waits(s) ? (s.pending ? "Yanıt ver! · Tapu Kapmaca" : "Sıra sende! · Tapu Kapmaca") : "Tapu Kapmaca";
+  const fresh = prev && p && s.phase === "oyun" ? p.hand.filter(id => prev.phase !== "oyun" || !me(prev)?.hand.includes(id)) : [];
+  if (calm()) fresh.length = 0;
+  fresh.forEach(id => U.fly.add(id));
   render();
-  if (p) { const h = new Set(p.hand); setTimeout(() => { U.seen = h; }, 600); }
+  fresh.forEach((id, k) => fly(id, k * 90));
   driveBots();
+}
+
+/** Çekilen kart desteden ele uçar ve yolda açılır. Kart inene kadar eldeki yeri boş görünür. */
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+function fly(id, delay) {
+  const spot = () => app.querySelector(`.hand [data-x='{"id":${id}}']`);
+  const land = () => { U.fly.delete(id); spot()?.classList.remove("hid"); };
+  const from = app.querySelector(".mid .back")?.getBoundingClientRect(), el = spot();
+  if (!from || !el || document.hidden) return land();
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const to = el.getBoundingClientRect(), g = document.createElement("div");
+  g.className = "fly"; g.style.cssText = `left:${to.left}px;top:${to.top}px;width:${to.width}px;height:${to.height}px;--fw:${to.width}px`;
+  g.innerHTML = `<div class="back">${logo}</div>${cardHTML(id)}`;
+  document.body.append(g);
+  const start = `perspective(900px) translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}) rotateY(180deg)`;
+  // Sekme arkadayken animasyon donabilir: süre dolunca kart her durumda yerine iner
+  const late = new Promise(res => setTimeout(res, delay + 700));
+  const move = g.animate([{ transform: start }, { transform: "perspective(900px) rotateY(0deg)" }], { duration: 430, delay, easing: "cubic-bezier(.3,.7,.3,1)", fill: "both" });
+  Promise.race([move.finished, late]).catch(() => {}).then(() => { g.remove(); land(); });
 }
 
 // Botları herkesin tarayıcısı oynatabilir: ilk bağlı oyuncu hemen, diğerleri gecikmeli dener.
@@ -319,7 +361,7 @@ function driveBots() {
   botT = setTimeout(() => {
     const a = decide(s, i);
     if (a && U.room) U.room.act(a, { pid: s.players[i].id, expect: s.v }).catch(e => console.warn("bot:", e.message));
-  }, 1200 + Math.max(0, rank) * 1600);
+  }, (s.cek ? 700 : 1200) + Math.max(0, rank) * 1600);
 }
 
 // ---------- Akış ----------
@@ -382,6 +424,14 @@ const ACT = {
   oynak: ({ id }) => { if (!myMove()) return toast("Tapularını kendi turunda taşırsın."); U.disc = null; U.sel = U.sel?.placed === id ? null : { placed: id }; render(); },
   ayar: x => { Object.assign(U.sel, x); render(); },
   vazgec: () => { U.sel = U.disc = null; render(); },
+  // Her dokunuş bir kart. Önceki yazılırken gelen dokunuş kaybolmaz, sırasını bekler.
+  cek: async () => {
+    if (U.busy) { U.more = true; return; }
+    if (!canDraw()) return;
+    beep(620); await play({ t: "cek" });
+    if (U.more) { U.more = false; ACT.cek(); }
+  },
+  oner: () => { U.pay = new Set(E.suggestPayment(me(), E.demandFor(U.s, meIdx()).amt)); render(); },
   oyna: x => play(x), tasi: x => play({ t: "tasi", ...x }), yanit: x => play(x),
   sec: ({ id }) => { if (!U.pay.delete(id)) U.pay.add(id); render(); },
   ode: () => play({ t: "ode", cards: [...U.pay] }),

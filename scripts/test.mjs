@@ -18,7 +18,7 @@ function table(count, setup) {
   let s = E.newRoom();
   for (let i = 0; i < count; i++) s = E.apply(s, "p" + i, { t: "katil", name: "P" + i });
   s = E.apply(s, "p0", { t: "baslat" }, seeded(1));
-  s.turn = 0; s.plays = 0;
+  s.turn = 0; s.plays = 0; s.cek = 0;
   for (const p of s.players) Object.assign(p, { hand: [], bank: [], props: {}, bld: {} });
   setup(s.players, s);
   const used = new Set(s.players.flatMap(p => [...p.hand, ...p.bank, ...Object.values(p.props).flat(), ...Object.values(p.bld).flat()]));
@@ -43,7 +43,28 @@ test("turda en fazla 3 hamle, elde en fazla 7 kart", () => {
   assert.equal(s.players[0].hand.length, 8);
   no(s, "p0", { t: "bitir" }, /1 kart atman/);
   s = E.apply(s, "p0", { t: "bitir", discard: [h[3]] });
-  assert.equal(s.turn, 1); assert.equal(s.players[1].hand.length, 5, "eli boş olan 5 kart çeker");
+  assert.equal(s.turn, 1); assert.equal(s.cek, 5, "eli boş olan 5 kart çeker");
+});
+test("kartları oyuncu çeker: çekmeden oynanmaz, hakkından fazla çekilmez", () => {
+  let s = table(2, p => { p[0].hand = [act("maas"), cash(1)]; p[1].hand = [cash(2)]; });
+  no(s, "p0", { t: "cek" }, /çekecek kartın yok/);
+  s = E.apply(s, "p0", { t: "maas", card: act("maas") });
+  assert.equal(s.players[0].hand.length, 1); assert.equal(s.cek, 2);
+  no(s, "p0", { t: "banka", card: cash(1) }, /2 kart çek/); no(s, "p0", { t: "bitir" }, /2 kart çek/);
+  no(s, "p1", { t: "cek" }, /Sıra sende değil/);
+  s = E.apply(s, "p0", { t: "cek" }); assert.equal(s.cek, 1);
+  s = E.apply(s, "p0", { t: "cek" }); assert.equal(s.players[0].hand.length, 3); assert.equal(s.plays, 1, "çekmek hamle sayılmaz");
+  s = E.apply(s, "p0", { t: "bitir" }); assert.equal(s.cek, 2);
+  s = E.apply(s, "p1", { t: "cek", hepsi: true }); assert.equal(s.players[1].hand.length, 3); assert.equal(s.cek, 0);
+});
+test("deste bitince atılanlar karışır; ortada kart yoksa çekmeden oynanır", () => {
+  let s = table(2, p => { p[0].hand = [cash(1)]; p[1].hand = [cash(2)]; });
+  s.discard = s.deck.splice(1); s.deck.length = 1;
+  s = E.apply(s, "p0", { t: "bitir" });
+  s = E.apply(s, "p1", { t: "cek" }); assert.equal(s.deck.length, 0);
+  s = E.apply(s, "p1", { t: "cek" }); assert.equal(s.discard.length, 0); assert.equal(s.players[1].hand.length, 3);
+  s.deck = []; s = E.apply(s, "p1", { t: "bitir" });
+  assert.equal(s.cek, 0); E.apply(s, "p0", { t: "banka", card: cash(1) });
 });
 test("tapu bankaya konmaz, joker 0M eder", () => {
   const s = table(2, p => { p[0].hand = [deeds("ege")[0], joker(0)]; });
